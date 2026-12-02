@@ -313,3 +313,47 @@ class AuditResponse(BaseModel):
     pages: list[CrawledPageSummary] = Field(default_factory=list)
     metrics: MetricsResult
     score: ScoreResult
+    recommendations: Optional["RecommendationsResult"] = None
+
+
+RecommendationPriority = Literal["high", "medium", "low"]
+RelatedMetric = Literal[
+    "title_meta",
+    "broken_links",
+    "indexability",
+    "h1_structure",
+    "structured_data",
+]
+RecommendationStatus = Literal[
+    "available",
+    "skipped_missing_api_key",
+    "skipped_no_metrics",
+    "skipped_no_issues",
+    "failed_llm_request",
+    "failed_invalid_output",
+]
+
+
+class RecommendationItem(BaseModel):
+    """Single actionable SEO recommendation grounded in deterministic audit evidence."""
+
+    issue: str = Field(..., min_length=1)
+    why_it_matters: str = Field(..., min_length=1)
+    recommended_action: str = Field(..., min_length=1)
+    priority: RecommendationPriority
+    related_metric: RelatedMetric
+    evidence_urls: list[str] = Field(default_factory=list)
+
+
+class RecommendationsResult(BaseModel):
+    """Structured LLM advisory output or explicit fallback status."""
+
+    status: RecommendationStatus
+    summary: Optional[str] = None
+    recommendations: list[RecommendationItem] = Field(default_factory=list)
+    rejected_count: int = 0
+    model: Optional[str] = None
+    error: Optional[str] = None
+
+
+AuditResponse.model_rebuild()

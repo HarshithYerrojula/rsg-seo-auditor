@@ -4,11 +4,18 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
+import pytest
 import requests
 
-from app.api import app, get_crawler
+from app.api import app, get_crawler, get_recommender
 from app.crawler import DNSResolutionError, extract_and_validate_canonical, extract_robots_directives
-from app.models import CrawledPage, CrawlResult, InternalLinkOccurrence
+from app.models import (
+    CrawledPage,
+    CrawlResult,
+    InternalLinkOccurrence,
+    RecommendationItem,
+    RecommendationsResult,
+)
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -66,7 +73,11 @@ def test_health_endpoint() -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_audit_endpoint_success_with_mocked_crawler() -> None:
+def test_audit_endpoint_success_with_mocked_crawler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     captured_args: dict[str, object] = {}
 
     def fake_crawler(*, target_url: str, max_pages: int) -> CrawlResult:
@@ -112,6 +123,61 @@ def test_audit_endpoint_success_with_mocked_crawler() -> None:
     assert body["score"]["mandatory_broken_link_pass"] is False
     assert body["score"]["mandatory_broken_link_status"] == "fail"
     assert len(body["score"]["breakdown"]) == 5
+    assert body["recommendations"]["status"] == "skipped_missing_api_key"
+    assert body["recommendations"]["recommendations"] == []
+
+
+def test_audit_endpoint_includes_recommendations_and_survives_llm_failure() -> None:
+    def fake_crawler(*, target_url: str, max_pages: int) -> CrawlResult:
+        return _build_fixture_crawl_result(target_url, max_pages)
+
+    def fake_recommender(*_: object) -> RecommendationsResult:
+        return RecommendationsResult(
+            status="available",
+            summary="Resolve the 404 link on the homepage.",
+            recommendations=[
+                RecommendationItem(
+                    issue="Broken internal link to /missing",
+                    why_it_matters="Broken links hurt user trust and crawl efficiency.",
+                    recommended_action="Update or remove the broken link on the homepage.",
+                    priority="high",
+                    related_metric="broken_links",
+                    evidence_urls=["https://example.test/valid-graph", "https://example.test/missing"],
+                )
+            ],
+            model="gpt-4o-mini",
+        )
+
+    app.dependency_overrides[get_crawler] = lambda: fake_crawler
+    app.dependency_overrides[get_recommender] = lambda: fake_recommender
+    try:
+        client = TestClient(app)
+        resp = client.post("/audit", json={"url": "https://example.test/valid-graph"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["score"]["overall_score"] == 75.0
+    assert data["recommendations"]["status"] == "available"
+    assert len(data["recommendations"]["recommendations"]) == 1
+
+    def crashing_recommender(*_: object) -> RecommendationsResult:
+        raise RuntimeError("Simulated LLM outage")
+
+    app.dependency_overrides[get_crawler] = lambda: fake_crawler
+    app.dependency_overrides[get_recommender] = lambda: crashing_recommender
+    try:
+        client = TestClient(app)
+        resp_fail = client.post("/audit", json={"url": "https://example.test/valid-graph"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp_fail.status_code == 200
+    fail_data = resp_fail.json()
+    assert fail_data["score"]["overall_score"] == 75.0
+    assert fail_data["recommendations"]["status"] == "failed_llm_request"
+    assert fail_data["recommendations"]["recommendations"] == []
 
 
 def test_audit_endpoint_rejects_invalid_inputs_with_422() -> None:

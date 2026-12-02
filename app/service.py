@@ -1,22 +1,30 @@
-"""Orchestration service connecting crawler, deterministic metrics, and scoring."""
+"""Orchestration service connecting crawler, deterministic metrics, scoring, and LLM advice."""
 
-from typing import Callable
+from typing import Callable, Optional
 
 from app.crawler import DEFAULT_MAX_PAGES, crawl_website
+from app.llm import generate_recommendations
 from app.metrics import evaluate_metrics
 from app.models import (
     AuditResponse,
     CrawlResult,
     CrawlSummary,
     CrawledPageSummary,
+    MetricsResult,
+    RecommendationsResult,
+    ScoreResult,
 )
 from app.scoring import calculate_overall_score
 
 CrawlerFn = Callable[..., CrawlResult]
+RecommenderFn = Callable[[CrawlSummary, MetricsResult, ScoreResult], RecommendationsResult]
 
 
-def build_audit_response(crawl_result: CrawlResult) -> AuditResponse:
-    """Compute metrics and overall score from a CrawlResult and build AuditResponse."""
+def build_audit_response(
+    crawl_result: CrawlResult,
+    recommender_fn: Optional[RecommenderFn] = generate_recommendations,
+) -> AuditResponse:
+    """Compute deterministic metrics/score from CrawlResult and attach optional LLM advice."""
     metrics = evaluate_metrics(crawl_result)
     score = calculate_overall_score(crawl_result, metrics)
 
@@ -55,6 +63,17 @@ def build_audit_response(crawl_result: CrawlResult) -> AuditResponse:
         for page in crawl_result.pages
     ]
 
+    recommendations: Optional[RecommendationsResult] = None
+    if recommender_fn is not None:
+        try:
+            recommendations = recommender_fn(crawl_summary, metrics, score)
+        except Exception as exc:  # Defensive fallback so LLM issues never break audit results.
+            recommendations = RecommendationsResult(
+                status="failed_llm_request",
+                summary="Deterministic audit completed, but recommendation generation failed.",
+                error=type(exc).__name__,
+            )
+
     return AuditResponse(
         target_url=crawl_result.target_url,
         normalized_target_url=crawl_result.normalized_target_url,
@@ -63,6 +82,7 @@ def build_audit_response(crawl_result: CrawlResult) -> AuditResponse:
         pages=page_summaries,
         metrics=metrics,
         score=score,
+        recommendations=recommendations,
     )
 
 
@@ -70,7 +90,8 @@ def run_seo_audit(
     url: str,
     max_pages: int = DEFAULT_MAX_PAGES,
     crawler_fn: CrawlerFn = crawl_website,
+    recommender_fn: Optional[RecommenderFn] = generate_recommendations,
 ) -> AuditResponse:
-    """Run the full deterministic crawler -> metrics -> scoring pipeline."""
+    """Run the full deterministic crawler -> metrics -> scoring -> optional LLM pipeline."""
     crawl_result = crawler_fn(target_url=url, max_pages=max_pages)
-    return build_audit_response(crawl_result)
+    return build_audit_response(crawl_result, recommender_fn=recommender_fn)
