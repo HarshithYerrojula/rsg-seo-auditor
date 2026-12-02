@@ -231,3 +231,37 @@ class MetricsResult(BaseModel):
     indexability: IndexabilityMetric
     h1_structure: H1Metric
     structured_data: StructuredDataMetric
+
+
+ScoreStatus = Literal["available", "na"]
+ScoreQualification = Literal["complete", "provisional", "na"]
+
+
+class MetricScoreBreakdown(BaseModel):
+    """Transparent contribution of a single SEO metric to the overall score."""
+
+    metric_key: str
+    metric_name: str
+    score: Optional[float] = None
+    original_weight: float
+    effective_weight: float = 0.0
+    included: bool = False
+    exclusion_reason: Optional[str] = None
+    weighted_contribution: Optional[float] = None
+
+
+class ScoreResult(BaseModel):
+    """Deterministic overall SEO score, weight breakdown, and qualification."""
+
+    overall_score: Optional[float] = None
+    score_status: ScoreStatus = "na"
+    score_qualification: ScoreQualification = "na"
+    is_provisional: bool = False
+    provisional_reasons: list[str] = Field(default_factory=list)
+    score_coverage_pct: float = 0.0
+    mandatory_broken_link_pass: bool = True
+    mandatory_broken_link_status: MandatoryStatus = "na"
+    http_error_occurrences: int = 0
+    confirmed_broken_occurrences: int = 0
+    restricted_or_rate_limited_occurrences: int = 0
+    breakdown: list[MetricScoreBreakdown] = Field(default_factory=list)
