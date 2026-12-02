@@ -123,6 +123,51 @@ def test_ssrf_blocks_private_ips_and_private_dns_and_unsafe_redirects() -> None:
     assert "http://127.0.0.1/secret" not in session.requested_urls
 
 
+def test_ssrf_nat64_validates_embedded_ipv4_and_blocks_non_public_ips() -> None:
+    # NAT64 embedding public IPv4 103.180.115.10 (64:ff9b::67b4:730a) should be allowed.
+    validate_public_url(
+        "https://nat64-public.example.test/",
+        dns_resolver=lambda _: ["64:ff9b::67b4:730a"],
+    )
+    validate_public_url("https://[64:ff9b::67b4:730a]/", dns_resolver=_public_dns)
+
+    # NAT64 embedding private, loopback, link-local, unspecified, or multicast IPv4 must be blocked.
+    blocked_nat64 = [
+        "64:ff9b::10.0.0.1",
+        "64:ff9b::192.168.1.10",
+        "64:ff9b::172.16.0.5",
+        "64:ff9b::127.0.0.1",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b::0.0.0.0",
+        "64:ff9b::224.0.0.1",
+    ]
+    for addr in blocked_nat64:
+        with pytest.raises(BlockedURLError):
+            validate_public_url(
+                "https://nat64-private.example.test/",
+                dns_resolver=lambda _, ip=addr: [ip],
+            )
+        with pytest.raises(BlockedURLError):
+            validate_public_url(f"https://[{addr}]/", dns_resolver=_public_dns)
+
+    # Existing non-public IPv4 and IPv6 addresses must remain blocked.
+    for non_public in [
+        "127.0.0.1",
+        "10.0.0.1",
+        "169.254.169.254",
+        "192.168.0.1",
+        "::1",
+        "fe80::1",
+        "fd00::1",
+        "::ffff:127.0.0.1",
+    ]:
+        with pytest.raises(BlockedURLError):
+            validate_public_url(
+                "https://blocked.example.test/",
+                dns_resolver=lambda _, ip=non_public: [ip],
+            )
+
+
 def test_canonical_and_robots_directive_extraction() -> None:
     html_noindex = _read_fixture("noindex_multi_canonical.html")
     soup = BeautifulSoup(html_noindex, "html.parser")

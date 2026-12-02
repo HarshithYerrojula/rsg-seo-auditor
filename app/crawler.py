@@ -32,6 +32,7 @@ REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 RESTRICTED_OR_RATE_LIMITED_STATUSES = {403, 429}
 HTML_MEDIA_TYPES = {"text/html", "application/xhtml+xml"}
 BLOCKED_HOSTNAMES = {"localhost", "ip6-localhost", "ip6-loopback"}
+NAT64_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
 
 
 class URLValidationError(ValueError):
@@ -71,8 +72,12 @@ def _default_dns_resolver(hostname: str) -> list[str]:
 def _is_public_ip(ip_str: str) -> bool:
     """Return True only if the IP address is globally routable and non-special."""
     ip_obj = ipaddress.ip_address(ip_str)
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        ip_obj = ip_obj.ipv4_mapped
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        elif ip_obj in NAT64_NETWORK:
+            # Extract the embedded 32-bit IPv4 destination from RFC 6052 NAT64 64:ff9b::/96.
+            ip_obj = ipaddress.IPv4Address(ip_obj.packed[-4:])
 
     return not (
         ip_obj.is_private
