@@ -81,3 +81,153 @@ class CrawlResult(BaseModel):
     errors: list[CrawlError] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     is_complete: bool = True
+
+
+MetricRating = Literal["good", "needs_work", "poor", "na"]
+MandatoryStatus = Literal["pass", "fail", "na"]
+JsonLdPageStatus = Literal[
+    "qualifying",
+    "missing_jsonld",
+    "invalid_jsonld",
+    "missing_type",
+]
+
+
+class PageTitleMetaFinding(BaseModel):
+    """Per-page title and meta description evaluation."""
+
+    url: str
+    title: Optional[str] = None
+    title_length: int = 0
+    title_present: bool = False
+    title_passes: bool = False
+    meta_description: Optional[str] = None
+    meta_description_length: int = 0
+    meta_description_present: bool = False
+    meta_description_passes: bool = False
+
+
+class TitleMetaMetric(BaseModel):
+    """Metric 1: Title and Meta Description."""
+
+    evaluated_pages: int = 0
+    title_passing_pages: int = 0
+    meta_description_passing_pages: int = 0
+    title_pass_rate: Optional[float] = None
+    meta_description_pass_rate: Optional[float] = None
+    score: Optional[float] = None
+    pages: list[PageTitleMetaFinding] = Field(default_factory=list)
+
+
+class BrokenLinkReportItem(BaseModel):
+    """Observed internal HTTP 4xx/5xx link occurrence."""
+
+    source_url: str
+    target_url: str
+    final_url: Optional[str] = None
+    status_code: int
+    classification: LinkClassification
+    note: Optional[str] = None
+
+
+class BrokenLinksMetric(BaseModel):
+    """Metric 2: Broken Internal Links."""
+
+    total_occurrences: int = 0
+    checked_occurrences: int = 0
+    http_error_occurrences: int = 0
+    confirmed_broken_occurrences: int = 0
+    restricted_or_rate_limited_occurrences: int = 0
+    unchecked_occurrences: int = 0
+    disallowed_by_robots_occurrences: int = 0
+    link_check_coverage_pct: Optional[float] = None
+    mandatory_pass: bool = True
+    mandatory_status: MandatoryStatus = "na"
+    score: Optional[float] = None
+    broken_links: list[BrokenLinkReportItem] = Field(default_factory=list)
+
+
+class PageIndexabilityFinding(BaseModel):
+    """Per-page indexability and canonical hygiene evaluation."""
+
+    url: str
+    status_code: int
+    has_noindex: bool = False
+    meta_robots: list[str] = Field(default_factory=list)
+    x_robots_tag: Optional[str] = None
+    canonical_count: int = 0
+    canonical_url: Optional[str] = None
+    canonical_valid: bool = False
+    passes: bool = False
+    failure_reasons: list[str] = Field(default_factory=list)
+
+
+class IndexabilityMetric(BaseModel):
+    """Metric 3: Indexability and Canonical Hygiene."""
+
+    evaluated_pages: int = 0
+    passing_pages: int = 0
+    score: Optional[float] = None
+    rating: MetricRating = "na"
+    pages: list[PageIndexabilityFinding] = Field(default_factory=list)
+    failing_pages: list[PageIndexabilityFinding] = Field(default_factory=list)
+
+
+class PageH1Finding(BaseModel):
+    """Per-page H1 heading structure evaluation."""
+
+    url: str
+    h1_count: int = 0
+    non_empty_h1_count: int = 0
+    h1_texts: list[str] = Field(default_factory=list)
+    passes: bool = False
+    issue: Optional[str] = None
+
+
+class H1Metric(BaseModel):
+    """Metric 4: H1 Heading Structure."""
+
+    evaluated_pages: int = 0
+    passing_pages: int = 0
+    score: Optional[float] = None
+    rating: MetricRating = "na"
+    pages: list[PageH1Finding] = Field(default_factory=list)
+    failing_pages: list[PageH1Finding] = Field(default_factory=list)
+
+
+class PageStructuredDataFinding(BaseModel):
+    """Per-page JSON-LD structured data evaluation."""
+
+    url: str
+    script_count: int = 0
+    valid_json_count: int = 0
+    invalid_json_count: int = 0
+    detected_types: list[str] = Field(default_factory=list)
+    has_qualifying_schema: bool = False
+    status: JsonLdPageStatus = "missing_jsonld"
+    invalid_errors: list[str] = Field(default_factory=list)
+
+
+class StructuredDataMetric(BaseModel):
+    """Metric 5: Structured Data Coverage (JSON-LD)."""
+
+    evaluated_pages: int = 0
+    passing_pages: int = 0
+    score: Optional[float] = None
+    rating: MetricRating = "na"
+    pages_with_qualifying_jsonld: list[str] = Field(default_factory=list)
+    pages_without_jsonld: list[str] = Field(default_factory=list)
+    pages_with_invalid_jsonld: list[str] = Field(default_factory=list)
+    pages_with_jsonld_without_type: list[str] = Field(default_factory=list)
+    pages: list[PageStructuredDataFinding] = Field(default_factory=list)
+
+
+class MetricsResult(BaseModel):
+    """Combined deterministic output for all five approved SEO metrics."""
+
+    evaluated_html_pages: int = 0
+    title_meta: TitleMetaMetric
+    broken_links: BrokenLinksMetric
+    indexability: IndexabilityMetric
+    h1_structure: H1Metric
+    structured_data: StructuredDataMetric
