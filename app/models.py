@@ -265,3 +265,51 @@ class ScoreResult(BaseModel):
     confirmed_broken_occurrences: int = 0
     restricted_or_rate_limited_occurrences: int = 0
     breakdown: list[MetricScoreBreakdown] = Field(default_factory=list)
+
+
+class CrawledPageSummary(BaseModel):
+    """Lightweight per-page crawl metadata without raw HTML payload."""
+
+    requested_url: str
+    final_url: str
+    redirect_chain: list[str] = Field(default_factory=list)
+    status_code: int
+    content_type: str = ""
+    is_html: bool = False
+    x_robots_tag: Optional[str] = None
+    meta_robots: list[str] = Field(default_factory=list)
+    has_noindex: bool = False
+    canonical: CanonicalInfo = Field(default_factory=CanonicalInfo)
+    internal_links_count: int = 0
+
+
+class CrawlSummary(BaseModel):
+    """Crawl execution, coverage, and diagnostic summary for API responses."""
+
+    target_url: str
+    normalized_target_url: str
+    allowed_host: str
+    max_pages: int
+    pages_fetched: int = 0
+    pages_succeeded: int = 0
+    pages_failed: int = 0
+    reached_max_pages: bool = False
+    robots_txt_status: str = "not_checked"
+    unique_links_checked: int = 0
+    disallowed_links_count: int = 0
+    unchecked_links_count: int = 0
+    is_complete: bool = True
+    errors: list[CrawlError] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class AuditResponse(BaseModel):
+    """Complete structured JSON response returned by POST /audit."""
+
+    target_url: str
+    normalized_target_url: str
+    allowed_host: str
+    crawl_summary: CrawlSummary
+    pages: list[CrawledPageSummary] = Field(default_factory=list)
+    metrics: MetricsResult
+    score: ScoreResult
