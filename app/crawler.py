@@ -32,6 +32,14 @@ REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 RESTRICTED_OR_RATE_LIMITED_STATUSES = {403, 429}
 HTML_MEDIA_TYPES = {"text/html", "application/xhtml+xml"}
 BLOCKED_HOSTNAMES = {"localhost", "ip6-localhost", "ip6-loopback"}
+ROBOTS_META_NAMES = {
+    "robots",
+    "googlebot",
+    "googlebot-news",
+    "bingbot",
+    "slurp",
+    "duckduckbot",
+}
 NAT64_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
 
 
@@ -232,7 +240,7 @@ def extract_robots_directives(
 
     for meta in soup.find_all("meta"):
         name_attr = (meta.get("name") or "").strip().lower()
-        if name_attr == "robots":
+        if name_attr in ROBOTS_META_NAMES:
             content = meta.get("content") or ""
             for token in content.split(","):
                 cleaned = token.strip().lower()
@@ -473,7 +481,17 @@ def crawl_website(
         raise ValueError("max_pages must be at least 1.")
 
     normalized_seed = validate_seed_url(target_url)
-    validate_public_url(normalized_seed, dns_resolver=dns_resolver)
+
+    # Cache DNS lookups per hostname within this crawl while always validating every resolved IP.
+    base_resolver = dns_resolver or _default_dns_resolver
+    dns_cache: dict[str, list[str]] = {}
+
+    def cached_dns_resolver(hostname: str) -> list[str]:
+        if hostname not in dns_cache:
+            dns_cache[hostname] = base_resolver(hostname)
+        return dns_cache[hostname]
+
+    validate_public_url(normalized_seed, dns_resolver=cached_dns_resolver)
 
     owns_session = session is None
     active_session = session or requests.Session()
@@ -491,7 +509,7 @@ def crawl_website(
             origin=seed_origin,
             timeout=timeout_seconds,
             max_redirects=max_redirects,
-            dns_resolver=dns_resolver,
+            dns_resolver=cached_dns_resolver,
         )
         if robots_warning:
             warnings.append(robots_warning)
@@ -536,7 +554,7 @@ def crawl_website(
                     url=current_url,
                     timeout=timeout_seconds,
                     max_redirects=max_redirects,
-                    dns_resolver=dns_resolver,
+                    dns_resolver=cached_dns_resolver,
                 )
             except (BlockedURLError, DNSResolutionError, URLValidationError) as exc:
                 errors.append(
@@ -576,7 +594,7 @@ def crawl_website(
                             origin=new_origin,
                             timeout=timeout_seconds,
                             max_redirects=max_redirects,
-                            dns_resolver=dns_resolver,
+                            dns_resolver=cached_dns_resolver,
                         )
                         if new_warning:
                             warnings.append(new_warning)
@@ -720,7 +738,7 @@ def crawl_website(
                     url=dest,
                     timeout=timeout_seconds,
                     max_redirects=max_redirects,
-                    dns_resolver=dns_resolver,
+                    dns_resolver=cached_dns_resolver,
                     stream=True,
                 )
             except (BlockedURLError, DNSResolutionError, URLValidationError) as exc:
@@ -800,6 +818,7 @@ def crawl_website(
             robots_txt_status=robots_status,
             pages=pages,
             internal_link_occurrences=link_occurrences,
+            unique_destinations_discovered=len(unique_destinations),
             unique_links_checked=len(checked_unique_destinations),
             disallowed_links_count=disallowed_count,
             unchecked_links_count=unchecked_count,

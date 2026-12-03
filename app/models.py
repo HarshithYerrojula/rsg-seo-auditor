@@ -75,6 +75,7 @@ class CrawlResult(BaseModel):
     robots_txt_status: str = "not_checked"
     pages: list[CrawledPage] = Field(default_factory=list)
     internal_link_occurrences: list[InternalLinkOccurrence] = Field(default_factory=list)
+    unique_destinations_discovered: int = 0
     unique_links_checked: int = 0
     disallowed_links_count: int = 0
     unchecked_links_count: int = 0
@@ -135,6 +136,8 @@ class BrokenLinksMetric(BaseModel):
 
     total_occurrences: int = 0
     checked_occurrences: int = 0
+    unique_destinations: int = 0
+    unique_checked_destinations: int = 0
     http_error_occurrences: int = 0
     confirmed_broken_occurrences: int = 0
     restricted_or_rate_limited_occurrences: int = 0
@@ -295,6 +298,7 @@ class CrawlSummary(BaseModel):
     pages_failed: int = 0
     reached_max_pages: bool = False
     robots_txt_status: str = "not_checked"
+    unique_destinations_discovered: int = 0
     unique_links_checked: int = 0
     disallowed_links_count: int = 0
     unchecked_links_count: int = 0

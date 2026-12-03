@@ -12,7 +12,7 @@ load_dotenv(override=False)
 DEFAULT_API_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_MAX_PAGES = 25
 MAX_ALLOWED_PAGES = 100
-API_REQUEST_TIMEOUT_SECONDS = 180.0
+API_REQUEST_TIMEOUT_SECONDS = 300.0
 
 
 class FrontendAPIError(RuntimeError):
@@ -179,12 +179,18 @@ def format_recommendation_status(rec_data: Optional[dict[str, Any]]) -> tuple[st
 
 
 def _render_recommendations(st: Any, rec_data: Optional[dict[str, Any]]) -> None:
-    st.subheader("Prioritized Weekly Action Plan (AI Advisory)")
+    st.subheader("Audit Summary & Prioritized Weekly Action Plan")
     message, severity = format_recommendation_status(rec_data)
     getattr(st, severity)(message)
 
     if not rec_data:
         return
+
+    if rec_data.get("status") == "available":
+        st.caption(
+            "Factual audit summary above is generated deterministically in Python; "
+            "action items below are AI-advisory and evidence-verified."
+        )
 
     rejected_count = rec_data.get("rejected_count", 0)
     if rejected_count:
@@ -263,7 +269,10 @@ def _render_audit_report(st: Any, audit: dict[str, Any]) -> None:
 
     st.caption(
         f"Max pages limit: {crawl.get('max_pages')} (reached: {crawl.get('reached_max_pages')}) | "
-        f"Unique links checked: {crawl.get('unique_links_checked', 0)} | "
+        f"Unique destinations discovered: {crawl.get('unique_destinations_discovered', broken_metric.get('unique_destinations', 0))} | "
+        f"Unique destinations checked: {crawl.get('unique_links_checked', 0)} | "
+        f"Link occurrences (source -> target): {broken_metric.get('total_occurrences', 0)} | "
+        f"Checked occurrences: {broken_metric.get('checked_occurrences', 0)} | "
         f"Robots-disallowed occurrences: {crawl.get('disallowed_links_count', 0)} | "
         f"Unchecked occurrences: {crawl.get('unchecked_links_count', 0)}"
     )
@@ -334,8 +343,9 @@ def _render_audit_report(st: Any, audit: dict[str, Any]) -> None:
         st.write(
             f"**Score:** {format_score_display(broken_metric.get('score'))} | "
             f"**Mandatory Status:** {str(broken_metric.get('mandatory_status', 'na')).upper()} | "
-            f"**Checked:** {broken_metric.get('checked_occurrences', 0)} / {broken_metric.get('total_occurrences', 0)} | "
-            f"**HTTP 4xx/5xx Errors:** {broken_metric.get('http_error_occurrences', 0)}"
+            f"**Checked Link Occurrences:** {broken_metric.get('checked_occurrences', 0)} / {broken_metric.get('total_occurrences', 0)} | "
+            f"**Unique Destinations Checked:** {broken_metric.get('unique_checked_destinations', crawl.get('unique_links_checked', 0))} / {broken_metric.get('unique_destinations', crawl.get('unique_destinations_discovered', 0))} | "
+            f"**HTTP 4xx/5xx Occurrences:** {broken_metric.get('http_error_occurrences', 0)}"
         )
         broken_list = broken_metric.get("broken_links") or []
         if broken_list:

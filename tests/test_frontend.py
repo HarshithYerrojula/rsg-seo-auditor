@@ -7,6 +7,7 @@ import pytest
 import requests
 
 from frontend import (
+    API_REQUEST_TIMEOUT_SECONDS,
     DEFAULT_API_BASE_URL,
     FrontendAPIError,
     extract_api_error_message,
@@ -135,3 +136,7 @@ def test_request_seo_audit_success_and_error_handling() -> None:
 
     with pytest.raises(FrontendAPIError, match="invalid JSON"):
         request_seo_audit("https://example.test/", 10, post_fn=invalid_json)  # type: ignore[arg-type]
+
+
+def test_frontend_timeout_margin_for_bounded_crawls() -> None:
+    assert API_REQUEST_TIMEOUT_SECONDS >= 300.0

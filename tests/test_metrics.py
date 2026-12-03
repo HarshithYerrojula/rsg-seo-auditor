@@ -170,6 +170,8 @@ def test_broken_links_includes_4xx_5xx_403_429_and_preserves_sources() -> None:
     metric = evaluate_broken_links_metric(crawl)
     assert metric.total_occurrences == 8
     assert metric.checked_occurrences == 6
+    assert metric.unique_destinations == 7
+    assert metric.unique_checked_destinations == 5
     assert metric.http_error_occurrences == 5  # 2x404 + 502 + 403 + 429
     assert metric.confirmed_broken_occurrences == 3
     assert metric.restricted_or_rate_limited_occurrences == 2
@@ -442,3 +444,37 @@ def test_evaluate_metrics_end_to_end_with_fixtures() -> None:
     assert metrics.structured_data.pages_with_qualifying_jsonld == ["https://example.test/valid-graph"]
     assert metrics.structured_data.pages_with_invalid_jsonld == ["https://example.test/issues"]
     assert metrics.structured_data.pages_with_jsonld_without_type == ["https://example.test/issues"]
+
+
+def test_title_extraction_ignores_svg_and_non_head_titles() -> None:
+    svg_only_html = (
+        "<html><head></head><body>"
+        "<svg><title>Logo Icon That Looks Long Enough For Title</title></svg>"
+        "</body></html>"
+    )
+    svg_only = evaluate_title_meta_for_page(
+        "https://example.test/svg-only", BeautifulSoup(svg_only_html, "html.parser")
+    )
+    assert svg_only.title is None
+    assert svg_only.title_present is False
+    assert svg_only.title_length == 0
+    assert svg_only.title_passes is False
+
+    # SVG title inside <head> is skipped in favor of actual HTML <title>.
+    head_svg_html = (
+        "<html><head><svg><title>Icon</title></svg>"
+        "<title>Valid HTML Document Title Inside Head</title></head></html>"
+    )
+    head_svg = evaluate_title_meta_for_page(
+        "https://example.test/head-svg", BeautifulSoup(head_svg_html, "html.parser")
+    )
+    assert head_svg.title == "Valid HTML Document Title Inside Head"
+    assert head_svg.title_passes is True
+
+    # <title> outside <head> is ignored.
+    no_head_html = "<body><title>Body Title That Should Not Count Here</title></body>"
+    no_head = evaluate_title_meta_for_page(
+        "https://example.test/no-head", BeautifulSoup(no_head_html, "html.parser")
+    )
+    assert no_head.title is None
+    assert no_head.title_present is False

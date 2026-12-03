@@ -536,3 +536,58 @@ def test_avoids_redundant_get_when_queued_url_already_visited_via_redirect() -> 
     assert result.pages_fetched == 2
     assert len(result.internal_link_occurrences) == 2
     assert all(occ.status_code == 200 and occ.classification == "ok" for occ in result.internal_link_occurrences)
+
+
+def test_bot_specific_meta_robots_and_per_crawl_dns_cache_with_unique_counts() -> None:
+    soup_googlebot = BeautifulSoup(
+        '<html><head><meta name="googlebot" content="noindex, nofollow" />'
+        '<meta name="description" content="indexable product page" /></head></html>',
+        "html.parser",
+    )
+    directives, has_noindex = extract_robots_directives(soup_googlebot)
+    assert has_noindex is True
+    assert "noindex" in directives
+
+    # Non-robots meta tags with "noindex" text must not trigger has_noindex.
+    soup_desc_only = BeautifulSoup(
+        '<html><head><meta name="description" content="noindex guide" /></head></html>',
+        "html.parser",
+    )
+    _, desc_noindex = extract_robots_directives(soup_desc_only)
+    assert desc_noindex is False
+
+    # Verify per-crawl DNS resolver is called once per host while tracking unique destinations vs occurrences.
+    dns_calls: list[str] = []
+
+    def counting_dns(hostname: str) -> list[str]:
+        dns_calls.append(hostname)
+        return ["93.184.216.34"]
+
+    def handler(url: str) -> _MockResponse:
+        if url == "https://example.test/robots.txt":
+            return _MockResponse(status_code=404)
+        if url == "https://example.test/":
+            return _MockResponse(
+                status_code=200,
+                text='<a href="/p1">P1</a><a href="/shared">Shared</a>',
+            )
+        if url == "https://example.test/p1":
+            return _MockResponse(
+                status_code=200,
+                text='<a href="/shared">Shared Again</a>',
+            )
+        if url == "https://example.test/shared":
+            return _MockResponse(status_code=200, text="<h1>Shared</h1>")
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    result = crawl_website(
+        "https://example.test/",
+        max_pages=2,
+        delay_seconds=0.0,
+        session=_MockSession(handler),  # type: ignore[arg-type]
+        dns_resolver=counting_dns,
+    )
+    assert dns_calls == ["example.test"]
+    assert result.unique_destinations_discovered == 2
+    assert result.unique_links_checked == 2
+    assert len(result.internal_link_occurrences) == 3  # (/ -> /p1), (/ -> /shared), (/p1 -> /shared)

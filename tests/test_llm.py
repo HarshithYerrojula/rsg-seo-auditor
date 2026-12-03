@@ -6,7 +6,12 @@ from typing import Any
 import pytest
 import requests
 
-from app.llm import MAX_UNTRUSTED_TEXT_CHARS, generate_recommendations
+from app.llm import (
+    MAX_UNTRUSTED_TEXT_CHARS,
+    SYSTEM_PROMPT,
+    build_factual_audit_summary,
+    generate_recommendations,
+)
 from app.models import (
     BrokenLinkReportItem,
     BrokenLinksMetric,
@@ -450,3 +455,284 @@ def test_generate_recommendations_skips_when_no_metrics_or_no_issues() -> None:
         llm_client=lambda *_: (_ for _ in ()).throw(AssertionError("Should skip")),
     )
     assert res_ok.status == "skipped_no_issues"
+
+
+def test_llm_evidence_validation_rejects_passing_urls_empty_evidence_and_false_meta_claims() -> None:
+    crawl_summary = CrawlSummary(
+        target_url="https://example.test/",
+        normalized_target_url="https://example.test/",
+        allowed_host="example.test",
+        max_pages=25,
+        pages_fetched=3,
+        pages_succeeded=3,
+        is_complete=True,
+    )
+    # Page 1: passed both; Page 2: failed ONLY title (meta description passed); Page 3: failed ONLY meta description.
+    metrics = MetricsResult(
+        evaluated_html_pages=3,
+        title_meta=TitleMetaMetric(
+            evaluated_pages=3,
+            title_passing_pages=2,
+            meta_description_passing_pages=2,
+            title_pass_rate=66.67,
+            meta_description_pass_rate=66.67,
+            score=66.67,
+            pages=[
+                PageTitleMetaFinding(
+                    url="https://example.test/all-ok",
+                    title="Perfect Length Title For SEO Page",
+                    title_length=33,
+                    title_present=True,
+                    title_passes=True,
+                    meta_description="A sufficiently long meta description that satisfies the 70 to 160 character length rule.",
+                    meta_description_length=86,
+                    meta_description_present=True,
+                    meta_description_passes=True,
+                ),
+                PageTitleMetaFinding(
+                    url="https://example.test/bad-title-only",
+                    title="Too long title " * 6,
+                    title_length=90,
+                    title_present=True,
+                    title_passes=False,
+                    meta_description="A sufficiently long meta description that satisfies the 70 to 160 character length rule.",
+                    meta_description_length=86,
+                    meta_description_present=True,
+                    meta_description_passes=True,
+                ),
+                PageTitleMetaFinding(
+                    url="https://example.test/bad-meta-only",
+                    title="Perfect Length Title For SEO Page",
+                    title_length=33,
+                    title_present=True,
+                    title_passes=True,
+                    meta_description="Short",
+                    meta_description_length=5,
+                    meta_description_present=True,
+                    meta_description_passes=False,
+                ),
+            ],
+        ),
+        broken_links=BrokenLinksMetric(
+            total_occurrences=1,
+            checked_occurrences=1,
+            http_error_occurrences=0,
+            link_check_coverage_pct=100.0,
+            mandatory_pass=True,
+            mandatory_status="pass",
+            score=100.0,
+        ),
+        indexability=IndexabilityMetric(evaluated_pages=3, passing_pages=3, score=100.0, rating="good"),
+        h1_structure=H1Metric(evaluated_pages=3, passing_pages=3, score=100.0, rating="good"),
+        structured_data=StructuredDataMetric(evaluated_pages=3, passing_pages=3, score=100.0, rating="good"),
+    )
+    score = ScoreResult(
+        overall_score=91.7,
+        score_status="available",
+        score_qualification="complete",
+        score_coverage_pct=100.0,
+        mandatory_broken_link_pass=True,
+        mandatory_broken_link_status="pass",
+    )
+
+    def mixed_llm_client(*_: Any) -> str:
+        return json.dumps(
+            {
+                "summary": "Fix title on /bad-title-only and meta description on /bad-meta-only.",
+                "recommendations": [
+                    # 1. Invalid: empty evidence_urls when failing URLs exist
+                    {
+                        "issue": "Missing evidence URLs",
+                        "why_it_matters": "Matters.",
+                        "recommended_action": "Fix titles.",
+                        "priority": "high",
+                        "related_metric": "title_meta",
+                        "evidence_urls": [],
+                    },
+                    # 2. Invalid: cites /all-ok which passed title_meta
+                    {
+                        "issue": "Title issue on passing page",
+                        "why_it_matters": "Matters.",
+                        "recommended_action": "Shorten title.",
+                        "priority": "high",
+                        "related_metric": "title_meta",
+                        "evidence_urls": ["https://example.test/all-ok"],
+                    },
+                    # 3. Invalid: claims meta description failed on /bad-title-only where meta_description_passes=True
+                    {
+                        "issue": "Title and meta description length issue",
+                        "why_it_matters": "Snippets truncate.",
+                        "recommended_action": "Shorten the meta description on affected page.",
+                        "priority": "high",
+                        "related_metric": "title_meta",
+                        "evidence_urls": ["https://example.test/bad-title-only"],
+                    },
+                    # 4. Valid: title-only claim citing /bad-title-only
+                    {
+                        "issue": "Page title exceeds 60 characters",
+                        "why_it_matters": "Long titles get truncated in search snippets.",
+                        "recommended_action": "Shorten the title tag to 30-60 characters.",
+                        "priority": "high",
+                        "related_metric": "title_meta",
+                        "evidence_urls": ["https://example.test/bad-title-only"],
+                    },
+                ],
+            }
+        )
+
+    result = generate_recommendations(
+        crawl_summary,
+        metrics,
+        score,
+        api_key="test-key",
+        llm_client=mixed_llm_client,
+    )
+    assert result.status == "available"
+    assert result.rejected_count == 3
+    assert len(result.recommendations) == 1
+    assert result.recommendations[0].evidence_urls == ["https://example.test/bad-title-only"]
+
+
+def test_system_prompt_contains_required_guardrails_and_rules() -> None:
+    lowered = SYSTEM_PROMPT.lower()
+    assert "untrusted data" in lowered
+    assert "30-60" in SYSTEM_PROMPT
+    assert "70-160" in SYSTEM_PROMPT
+    assert "meta_description_passes" in SYSTEM_PROMPT
+    assert "403/429" in SYSTEM_PROMPT
+    assert "provisional" in lowered
+    assert "login, signup, or utility" in lowered
+    assert "high:" in lowered and "medium:" in lowered and "low:" in lowered
+
+
+def test_deterministic_factual_summary_covers_complete_provisional_partial_and_na() -> None:
+    # 1. Complete audit: LLM-fabricated summary must be overridden by Python's factual summary.
+    crawl_complete = CrawlSummary(
+        target_url="https://example.test/",
+        normalized_target_url="https://example.test/",
+        allowed_host="example.test",
+        max_pages=25,
+        pages_fetched=2,
+        pages_succeeded=2,
+        pages_failed=0,
+        unique_destinations_discovered=2,
+        unique_links_checked=2,
+        is_complete=True,
+    )
+    _, metrics_partial, _ = _sample_inputs()
+    score_complete = ScoreResult(
+        overall_score=60.0,
+        score_status="available",
+        score_qualification="complete",
+        is_provisional=False,
+        score_coverage_pct=100.0,
+        mandatory_broken_link_pass=False,
+        mandatory_broken_link_status="fail",
+        http_error_occurrences=1,
+    )
+    res_complete = generate_recommendations(
+        crawl_complete,
+        metrics_partial,
+        score_complete,
+        api_key="test-key",
+        llm_client=lambda *_: json.dumps(
+            {
+                "summary": "All pages failed everything and the overall score is 99.9.",
+                "recommendations": [
+                    {
+                        "issue": "Broken internal link",
+                        "why_it_matters": "Visitors hit a 404.",
+                        "recommended_action": "Fix /missing link.",
+                        "priority": "high",
+                        "related_metric": "broken_links",
+                        "evidence_urls": ["https://example.test/missing"],
+                    }
+                ],
+            }
+        ),
+    )
+    assert res_complete.status == "available"
+    assert res_complete.summary is not None
+    assert "99.9" not in res_complete.summary
+    assert "All pages failed" not in res_complete.summary
+    assert res_complete.summary.startswith("Complete audit of https://example.test/: overall score 60.0/100")
+    assert "100.0% score coverage" in res_complete.summary
+    assert "mandatory broken-link rule FAIL" in res_complete.summary
+    assert "Title & Meta 50.0/100 (titles 50.0%, meta descriptions 50.0%)" in res_complete.summary
+    assert "Broken Links 50.0/100 (1 HTTP 4xx/5xx)" in res_complete.summary
+
+    # 2. Provisional audit with partial failures
+    crawl_prov = CrawlSummary(
+        target_url="https://example.test/",
+        normalized_target_url="https://example.test/",
+        allowed_host="example.test",
+        max_pages=5,
+        pages_fetched=5,
+        pages_succeeded=5,
+        pages_failed=0,
+        reached_max_pages=True,
+        unique_destinations_discovered=10,
+        unique_links_checked=10,
+        is_complete=True,
+    )
+    score_prov = ScoreResult(
+        overall_score=60.0,
+        score_status="available",
+        score_qualification="provisional",
+        is_provisional=True,
+        provisional_reasons=["Crawl stopped after reaching max_pages=5."],
+        score_coverage_pct=100.0,
+        mandatory_broken_link_pass=False,
+        mandatory_broken_link_status="fail",
+    )
+    prov_summary = build_factual_audit_summary(crawl_prov, metrics_partial, score_prov)
+    assert prov_summary.startswith("Provisional audit of https://example.test/: overall score 60.0/100")
+    assert "provisional: Crawl stopped after reaching max_pages=5." in prov_summary
+    assert "5/5 page(s)" in prov_summary
+    assert "10 unique destination(s)" in prov_summary
+
+    # 3. Single N/A metric (Broken Links N/A) and all N/A metrics
+    metrics_one_na = metrics_partial.model_copy(
+        update={
+            "broken_links": BrokenLinksMetric(
+                total_occurrences=0,
+                checked_occurrences=0,
+                link_check_coverage_pct=None,
+                mandatory_pass=True,
+                mandatory_status="na",
+                score=None,
+            )
+        }
+    )
+    score_one_na = ScoreResult(
+        overall_score=63.3,
+        score_status="available",
+        score_qualification="provisional",
+        is_provisional=True,
+        provisional_reasons=["Score coverage is 75.0% because one or more metrics are N/A."],
+        score_coverage_pct=75.0,
+        mandatory_broken_link_pass=True,
+        mandatory_broken_link_status="na",
+    )
+    one_na_summary = build_factual_audit_summary(crawl_complete, metrics_one_na, score_one_na)
+    assert "mandatory broken-link rule N/A" in one_na_summary
+    assert "N/A link-check coverage" in one_na_summary
+    assert "Broken Links N/A (0 HTTP 4xx/5xx)" in one_na_summary
+
+    crawl_na, metrics_all_na, score_all_na = _sample_inputs(score_status="na")
+    metrics_all_na_zero = metrics_all_na.model_copy(
+        update={
+            "evaluated_html_pages": 0,
+            "title_meta": TitleMetaMetric(score=None),
+            "broken_links": BrokenLinksMetric(score=None, mandatory_status="na"),
+            "indexability": IndexabilityMetric(score=None),
+            "h1_structure": H1Metric(score=None),
+            "structured_data": StructuredDataMetric(score=None),
+        }
+    )
+    all_na_summary = build_factual_audit_summary(crawl_na, metrics_all_na_zero, score_all_na)
+    assert "overall score N/A" in all_na_summary
+    assert "Title & Meta N/A (titles N/A, meta descriptions N/A)" in all_na_summary
+    assert "Indexability & Canonical N/A" in all_na_summary
+    assert "H1 Structure N/A" in all_na_summary
+    assert "Structured Data N/A" in all_na_summary

@@ -3,7 +3,7 @@
 from typing import Callable, Optional
 
 from app.crawler import DEFAULT_MAX_PAGES, crawl_website
-from app.llm import generate_recommendations
+from app.llm import build_factual_audit_summary, generate_recommendations
 from app.metrics import evaluate_metrics
 from app.models import (
     AuditResponse,
@@ -38,6 +38,7 @@ def build_audit_response(
         pages_failed=crawl_result.pages_failed,
         reached_max_pages=crawl_result.reached_max_pages,
         robots_txt_status=crawl_result.robots_txt_status,
+        unique_destinations_discovered=crawl_result.unique_destinations_discovered,
         unique_links_checked=crawl_result.unique_links_checked,
         disallowed_links_count=crawl_result.disallowed_links_count,
         unchecked_links_count=crawl_result.unchecked_links_count,
@@ -68,9 +69,10 @@ def build_audit_response(
         try:
             recommendations = recommender_fn(crawl_summary, metrics, score)
         except Exception as exc:  # Defensive fallback so LLM issues never break audit results.
+            factual_summary = build_factual_audit_summary(crawl_summary, metrics, score)
             recommendations = RecommendationsResult(
                 status="failed_llm_request",
-                summary="Deterministic audit completed, but recommendation generation failed.",
+                summary=f"{factual_summary} Recommendation generation failed.",
                 error=type(exc).__name__,
             )
 

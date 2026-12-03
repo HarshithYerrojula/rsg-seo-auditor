@@ -71,7 +71,13 @@ def _get_successfully_crawled_html_pages(
 
 def evaluate_title_meta_for_page(url: str, soup: BeautifulSoup) -> PageTitleMetaFinding:
     """Extract and evaluate title and meta description for a single HTML page."""
-    title_tag = soup.find("title")
+    head_tag = soup.find("head")
+    title_tag = None
+    if head_tag is not None:
+        title_tag = next(
+            (t for t in head_tag.find_all("title") if t.find_parent("svg") is None),
+            None,
+        )
     raw_title = title_tag.get_text().strip() if title_tag is not None else ""
     title_present = bool(raw_title)
     title_length = len(raw_title)
@@ -138,6 +144,7 @@ def evaluate_broken_links_metric(crawl_result: CrawlResult) -> BrokenLinksMetric
     """Metric 2: Broken Internal Links using all observed 4xx/5xx occurrences."""
     occurrences = crawl_result.internal_link_occurrences
     total_occurrences = len(occurrences)
+    unique_destinations_count = len({occ.destination_url for occ in occurrences})
 
     checked_occurrences = [
         occ
@@ -145,6 +152,7 @@ def evaluate_broken_links_metric(crawl_result: CrawlResult) -> BrokenLinksMetric
         if occ.classification in {"ok", "broken", "restricted_or_rate_limited"}
     ]
     checked_count = len(checked_occurrences)
+    unique_checked_count = len({occ.destination_url for occ in checked_occurrences})
     unchecked_count = sum(1 for occ in occurrences if occ.classification == "unchecked")
     disallowed_count = sum(
         1 for occ in occurrences if occ.classification == "disallowed_by_robots"
@@ -185,6 +193,8 @@ def evaluate_broken_links_metric(crawl_result: CrawlResult) -> BrokenLinksMetric
     return BrokenLinksMetric(
         total_occurrences=total_occurrences,
         checked_occurrences=checked_count,
+        unique_destinations=unique_destinations_count,
+        unique_checked_destinations=unique_checked_count,
         http_error_occurrences=http_error_count,
         confirmed_broken_occurrences=confirmed_broken_count,
         restricted_or_rate_limited_occurrences=restricted_count,
