@@ -128,24 +128,35 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
+4. Configure environment variables
 
 Create a local environment file:
 
-```bash
 cp .env.example .env
-```
 
-LLM recommendations are optional. Configure the following values in `.env` if you want to enable them:
+LLM recommendations are optional. The application uses an OpenAI-compatible Chat Completions API. Configure the following values in .env to enable recommendations.
 
-```env
+Default configuration (OpenAI):
+
 LLM_API_KEY=your_api_key_here
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_MODEL=gpt-4o-mini
 SEO_AUDITOR_API_URL=http://127.0.0.1:8000
-```
 
-Use the appropriate API key and model for your configured provider. Do not commit `.env` or expose API keys.
+Google Gemini configuration:
+
+To use Gemini through its OpenAI-compatible endpoint, configure:
+
+LLM_API_KEY=your_gemini_api_key_here
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL=gemini-3.5-flash-lite
+SEO_AUDITOR_API_URL=http://127.0.0.1:8000
+
+Use the API key and model corresponding to your configured provider. The application also supports OPENAI_API_KEY as a fallback for OpenAI configurations.
+
+Do not commit .env or expose API keys.
+
+If the LLM API key is missing or the recommendation request fails, the deterministic SEO audit still returns its metrics, overall score, and factual audit summary.
 
 ## Running the Application
 
@@ -218,3 +229,19 @@ The project audit report and selected website are documented in [`RESULTS.md`](R
 The system uses AI as an advisory layer, not as the source of truth for SEO measurements.
 
 The crawler gathers website evidence, Python computes the metrics and score, and the LLM helps prioritize actions based on those results. This separation makes the audit more reproducible, testable, and resistant to unsupported AI-generated claims.
+
+Demo
+
+Duration: 3 minutes 40 seconds
+
+[▶ Watch the project demonstration](./demo.webm)
+
+The demonstration shows the website audit workflow, deterministic SEO metrics, overall score, and AI-generated recommendations.
+
+Demo timeline:
+
+0:00–2:08 — Starting the audit and waiting for the bounded website crawl and analysis to complete.
+
+2:08–3:40 — Audit results appear and are explored, including the SEO metrics, score, and recommendations.
+
+The audit runs against a live website, so execution time depends on the target website's response time, crawl size, and network conditions.
