@@ -230,7 +230,7 @@ The system uses AI as an advisory layer, not as the source of truth for SEO meas
 
 The crawler gathers website evidence, Python computes the metrics and score, and the LLM helps prioritize actions based on those results. This separation makes the audit more reproducible, testable, and resistant to unsupported AI-generated claims.
 
-##Demo
+## Demo
 
 Duration: 3 minutes 40 seconds
 
